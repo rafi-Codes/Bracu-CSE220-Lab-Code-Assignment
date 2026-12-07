@@ -1,0 +1,134 @@
+# TASK: Execute the Shulobh frontend upgrade (Phase 1-3 accepted, start Phase 4)
+
+You already produced the Current State Report, the 22-item gap analysis and the P0/P1/P2 plan. I accept them with the corrections and decisions below. Do not redo discovery. Begin implementation now. Today is Dec 7, 2026.
+
+---
+
+## 0. HARD CONSTRAINTS (binding)
+
+1. **Competition code rule:** until **Dec 11, 2026, 12:00 PM (Asia/Dhaka)** the repo may contain only frontend UI and docs. Forbidden: backend logic, DB schemas, real API/fetch calls, AI/ML code, real payment or SMS. Allowed: UI, routing, i18n, theming, typed mock data, client-side demo state, static charts from seeded JSON. Forecast, clustering and award-scoring screens render seeded data labeled "demo".
+2. **Git workflow:** work directly on the current local branch (`main`). Do not create or switch branches. Run `git status` first and tell me if the working tree has uncommitted changes that are not yours.
+3. **No remote actions:** never run `git push`, `git pull`, `git fetch`, change remotes, or run any deployment command (Vercel, Netlify, GitHub Pages, etc.). I will test on localhost with `npm run dev` and push myself.
+4. **Competition-rule safety:** commit locally in small, frequent commits so the history shows real incremental work. Never squash, amend, rebase, reset, or rewrite history, and never alter commit dates. Use my configured git identity only. Do not bulk-add unrelated changes in one commit.
+5. **Ignore `Shulobh Essentials/Shulobh Mock Ups/` entirely.** Do not open, port or edit it.
+6. **All data is invented** and labeled "demo data". No dark patterns: no fake countdowns, no pre-ticked boxes, every cost visible before commitment.
+7. **Do not invent product rules.** Anything not in the specs is marked `ASSUMPTION` (see section 2).
+
+Source priority when documents conflict: Delivery Model v2.0 > Frontend Spec v2.0 > Backend Spec v2.0 > Design Tokens v1.0 > Hackathon Plan > Rulebook > README.
+
+---
+
+## 1. CORRECTIONS TO YOUR REPORT
+
+- Gap #15 (vulnerability survey): classify as **confirmed gap**. The survey is absent. It must appear only after a household's first completed delivery, optional, and unlinked from user records. It must NOT appear in onboarding.
+- Gap #22 (routing): keep the existing catch-all `frontend/src/app/[[...slug]]/page.tsx` for P0 and P1. Do not migrate to route groups yet. Make role-based screen groups obvious inside the component tree and keep a single typed route table (path → screen → role). Re-evaluate migration only in P2, and only if everything else is done. Report the README `(household)` vs `(buyer)` and logo path mismatches, but do not edit the README without my approval.
+- Add a `typecheck` script (`tsc --noEmit`) to `package.json`. This is the only config change allowed up front.
+- Leaflet is absent and Recharts is mostly unused. Do not add Leaflet until P2 (only for the optional MapPicker pin). Keep the existing static SVG/CSS charts unless a Recharts swap is trivial.
+- Most visible screens are hard-coded English. See the i18n strategy in section 4.
+
+---
+
+## 2. DECISIONS ON YOUR ASSUMPTIONS
+
+Create ONE file, `frontend/src/mock/assumptions.ts`, exporting named constants. Every constant has a comment `// ASSUMPTION: confirm with team` and every screen that displays one shows the text "illustrative" (via i18n). Use these placeholders:
+
+| Constant | Placeholder | Note |
+|---|---|---|
+| `PLATFORM_FEE_PAISA` | 1000 (৳10 per order) | "minimal fee" |
+| `HOUSEHOLD_UNIT_CAP_PER_SKU` | 2 | spec example |
+| `HOUSEHOLD_PLEDGE_WINDOW_HOURS` | 30 | spec range 24-36 |
+| `B2B_PLEDGE_WINDOW_HOURS` | 48 | spec |
+| `LOCK_IN_POOL_PCT` / `LOCK_IN_FINAL_HOURS` | 90 / 4 | spec |
+| `WAITLIST_BUFFER_PCT` | 110 | spec |
+| `B2B_START_COMMIT_PCT` | 20 | spec |
+| `BIDDING_WINDOW_HOURS` / `AWARD_WITHIN_HOURS` / `BID_BINDING_HOURS` | 4 / 2 / 12 | spec |
+| `AWARD_WEIGHTS` | price 0.70, reliability 0.20, distance 0.10 | spec |
+| `MERGE_MAX_KM` / `MERGE_MAX_ADDED_DELIVERY_PCT_OF_SAVINGS` | 3 / 30 | spec |
+| `EXTEND_HOURS` | 24 (once) | spec |
+| `FAILED_ATTEMPTS_MAX` | 3 | spec |
+| `REDELIVERY_FEE_PAISA` | 3000 | ASSUMPTION (dry goods, 2nd attempt) |
+| `PREPAID_CANCEL_PENALTY_CAP` | one delivery share | spec suggestion, amount derived |
+| `B2B_WEIGHT_TIERS` | 0-20 kg ৳60, 20-50 kg ৳150, 50+ kg ৳300 | ASSUMPTION |
+| `DELIVERY_STAFF_PAY` | base fee per stop + distance-band supplement | amounts ASSUMPTION |
+| `SUGGEST_PRODUCT_THRESHOLD` | 15 households | spec |
+| Award score normalization | price score = lowestBid / bid; reliability and distance scaled 0-1 | ASSUMPTION, document in a code comment |
+
+Do not block on these. Build with the placeholders and list them in your report.
+
+---
+
+## 3. WORK PACKAGES (execute in order; commit after each; run `lint`, `typecheck`, `test`, `build` before each commit)
+
+### WP0: Foundation (P0)
+- Centralize semantic tokens in `globals.css` and the Tailwind config (`--color-*`, `--space-*`, `--radius-*`, `--text-*`, `--shadow-*`) from the Design Tokens doc, with a complete dark set derived from the light brand tokens. Replace raw hex only in files you touch in WP1-WP6, and keep a running list of remaining offenders for P2.
+- `frontend/src/lib/`: money helpers (integer paisa, `formatTaka`, Bangla-numeral option, one rounding rule), locale number helpers, and a pure `domain/` folder (WP1).
+- Add React Hook Form + Zod only when the first form needs them (justify in the commit message).
+- Typed route table: path → screen → role.
+
+### WP1: Pure domain logic + unit tests (P0, do before UI)
+Pure, framework-free functions in `frontend/src/lib/domain/`, each with Vitest tests:
+- `splitDelivery(totalPaisa, items, mode)`: by unit (household) or by weight tier (B2B). Shares MUST sum exactly to the total (largest-remainder method, deterministic tie-break by pledge order). Property-style tests with random inputs.
+- `resolveFinalPrice(ceiling, bids)` returns `{state: 'below_ceiling' | 'at_ceiling' | 'all_above_ceiling', price}`. If below: everyone pays the lower price. If all above: buyers get a one-tap accept/opt-out state.
+- `pledgeStatus(confirmedUnits, moq, qty, bufferPct)` returns Confirmed or Waitlisted(rank); `promoteFromWaitlist` on cancellation.
+- `isLockedIn(poolPct, now, deadline)`: locks at >= 90% of MOQ OR within the final 4 hours.
+- `enforceCap(role, sku, qty, existing)`: household cap vs B2B limits.
+- `scoreBids(bids)`: 70/20/10 using the documented normalization. Returns a ranked list + per-bid score; also `rankFor(bidId)` for rank-only wholesaler feedback ("#2 of 5").
+- `evaluateMerge({distanceKm, addedDelivery, buyerSavings})`: allowed only if distance <= 3 km AND added delivery < 30% of buyer savings; otherwise `extend_once` or `cancel_zero_charge`.
+- `householdSavings(...)`: (retail - final) x qty - delivery share - platform fee; B2B excluded.
+- `impactMetrics(...)`: the 5 measures; each returns `{value, formulaKey, source, asOf}`.
+
+### WP2: Seed data + client demo store (P0)
+Extend `frontend/src/mock/` (typed): 2 areas, 3 delivery staff, ~40 households, 4 factory-sealed products (5 L oil, 5 kg rice/atta, spice packet, one perishable) + 1 B2B carton, each with exact brand, pack size, retail reference price with `source: 'DAM' | 'TCB'` and `asOf` date, 3 wholesalers with different prices, reliability scores and deposits, and seeded campaign history for impact charts.
+Add a small Zustand demo store (no network; in-memory or localStorage only) driving the demo script: pledge, "simulate neighbors join" (demo-only button), lock-in, bids, auto-award, dispatch, delivery code handover, impact numbers. Include `resetDemo()`.
+
+### WP3: Shared components (P0)
+GroupPurchaseCard, PriceCompare, CostBreakdown, PaymentTypeBadge ("Pay on Delivery" / "Pre-Pay Perishable"), QuantityStepper (role-based caps, cap message), StatusTimeline (6 stages), DeliveryCodeDisplay + DeliveryCodeInput (4 boxes), OtpInput, SavingsBadge, EmptyState, Skeleton, Toast, ErrorBoundary. All: tokens only, i18n keys, >= 44 px targets, aria labels, state not conveyed by color alone. Put them in `components/shared`. Replace duplicated inline versions only on screens touched in WP4-WP6.
+
+### WP4: Buyer Home, Campaign detail, Join (P0)
+- Home: pool switcher (Household Essentials | Entrepreneur Bulk Pools, visibly different styling), savings summary (total + this month), pending-actions block (perishable payment due, out for delivery, optional survey), GroupPurchaseCard list.
+- Card/detail: retail price with DAM/TCB source + date, Max Ceiling Price (becomes the winning price after award), progress to MOQ including the 110% buffer with Confirmed vs Waitlist, time left, payment badge, exact brand, pack size, sealed-pack guarantee, 6-stage timeline, Lock-In Cutoff countdown (real time math from the seeded deadline, no fake timers).
+- Join flow: cap-aware stepper, full cost breakdown (unit price, delivery share, platform fee, total, saving after delivery and fees), expected delivery date, address (masked until rider assigned), COD vs perishable pre-pay messaging (mock pay screen for the 2-hour window; unpaid releases to waitlist), confirmation screen (pledge number, Confirmed / Waitlist #n, share with neighbors), locked-state explanation after cutoff, and an "accept revised price or opt out" prompt when all bids exceed the ceiling.
+
+### WP5: Orders + Delivery app (P0)
+- Order detail: lifecycle timeline, 4-digit code shown only when out for delivery (with the "sharing confirms sealed package intact and expiry verified" copy), rider name + call, Report a problem (photo upload shell), neighbor/guard handover note.
+- Delivery app (basic-phone friendly: large buttons, few screens): pickup checklist per brand/SKU (seal intact, expiry valid, shortage auto-creates a problem report), route with COD amount per stop (0 for pre-paid), 4-box code entry, record cash collected, failed attempt (up to 3; dry-goods re-delivery fee on 2nd attempt; capped penalty on pre-paid after 3rd; staff paid per attempt), earnings statement, auto-logout notice. Full address visible only while the order is active.
+
+### WP6: Wholesaler + Admin (P1)
+- Wholesaler: verification + reliability-deposit status, open demand with exact brand/SKU, sealed bid form (price <= ceiling, stock expiry date, pickup window, Zod validation), rank-only feedback ("#2 of 5", never rival prices), binding-12-hour banner on win, withdrawal penalty warning (deposit deduction + 7-day suspension), awarded orders + pickup schedule, statements (sales, commission, payouts), "Insights (later)" placeholder.
+- Admin: auto-award monitor showing 70/20/10 and each bid's score (remove "a person approves every award" and "weights set by admin" text; overrides are exceptions), below-target simulator using `evaluateMerge` (fix every "5 km", "5%" and absorb-cap text to 3 km / 30% / extend once / cancel with zero charge), verification queues, reference-price feed (DAM/TCB + timestamp), disputes, demo "simulate neighbors" button.
+
+### WP7: Impact + Micro-entrepreneur (P1)
+- Impact dashboard (public simplified on landing, full in admin with area/product/period filters): the 5 metrics, each with a "how it's calculated" popover and source + date. Replace the four landing counters.
+- Micro-entrepreneur: account type in onboarding (optional shop name), Start-a-Campaign flow (commit >= 20% of MOQ opens the remaining 80%), B2B weight-tier delivery display.
+
+### WP8: Remaining spec items (P2)
+Suggest-a-Product (15-household threshold shown as progress), notification list (promoted from waitlist, price confirmed, perishable payment due, out for delivery, delivered, deadline reminders), post-first-delivery survey (optional, one-tap, aggregate-only copy), data download + account deletion, PWA (Workbox service worker, cached shell, offline catalog, connectivity prompt on pledge actions), optional Leaflet MapPicker (lazy-loaded), forecast/zones/award mock screens labeled "suggestions only / demo", full i18n sweep, hard-coded-hex sweep, axe + keyboard pass, performance pass (LCP < 3 s target, lazy-load charts/maps), then decide on route-group migration.
+
+Cut line if time runs short: finish WP0-WP5 completely and demo-ready before starting WP6. Drop in this order: zones map, forecast chart, polish, PWA offline.
+
+---
+
+## 4. IMPLEMENTATION RULES
+
+- **i18n strategy:** every NEW or MODIFIED screen in WP3-WP7 uses next-intl keys (`bn` default, `en` second) with no hard-coded visible strings. Do not translate untouched screens now; list them for the P2 sweep. Write real Bangla where confident and tag uncertain strings with `TODO(review-bn)` (I will review). Support the Bangla-numeral option through the money/number helpers.
+- TypeScript strict, no `any` without a comment. Zustand only for small UI/demo state. TanStack Query only if wired to a **mock adapter** with no network.
+- Do not add dependencies beyond the spec stack, and justify each one in its commit message.
+- Mobile-first at 390 px for buyer and delivery; wholesaler/admin desktop-first (1000-1280 px) and must not break on tablet.
+- Every price shown is traceable to the pure functions in WP1, so UI and tests can never disagree.
+- No dead code, console logs, or ownerless TODOs. Conventional commits.
+
+---
+
+## 5. VERIFICATION
+
+Before each commit: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
+After WP5 and again at the end:
+- Walk the 8-step demo script (Hackathon Plan §7) in Bangla and English, light and dark, at 390 px and 1280 px.
+- Run an axe check on the key screens (Playwright e2e if feasible) and add at least one e2e test covering pledge, simulate neighbors, lock-in, award, delivery code handover.
+- Grep the diff to confirm there is no backend, DB, AI, API or real-network code, that `Shulobh Essentials/Shulobh Mock Ups/` is untouched, that no `git push` or history rewrite was run, and that `npm run dev` serves every changed screen without console errors.
+
+## 6. REPORTING
+
+Do not wait for my reply between work packages. After each WP, post a short report: (1) what changed with file paths, (2) tests added and results, (3) assumptions used, (4) anything deferred and why, (5) which routes or screens to open on localhost to check the work, (6) next WP. Stop and ask me only if you are blocked by a spec conflict that the priority order above cannot resolve.
+
+Start with WP0 now.
