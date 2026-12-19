@@ -24,3 +24,17 @@ public static Integer levelSum(BTNode root) {
     int value = (int) root.elem;
     return -value - levelSum(root.left) - levelSum(root.right);
 }
+
+// Task 03
+public static void swapChild( BTNode root, int lvl, int M ){
+    if (root == null) return;
+    if (lvl == M) {
+        return;
+    }
+    BTNode temp = root.left;
+    root.left = root.right;
+    root.right = temp;
+    swapChild(root.left, lvl + 1, M);
+    swapChild(root.right, lvl + 1, M);
+}
+
