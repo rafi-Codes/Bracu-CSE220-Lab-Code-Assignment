@@ -18,7 +18,7 @@ public static Integer levelSum(BTNode root) {
 // Task 03
 public static void swapChild( BTNode root, int lvl, int M ){
     if (root == null) return;
-    if (lvl == M) {
+    if (lvl >= M) {
         return;
     }
     BTNode temp = root.left;
@@ -53,22 +53,13 @@ public static Integer mirrorSum(BSTNode root) {
 }
 
 // Task 06
-private static Boolean isBST( BSTNode root, Boolean tillNow){
-    if(root == null){
-        return tillNow;
-    }
-    if(root.left == null || root.left.elem < root.elem){
-        tillNow = tillNow && true;
-    } if(root.right == null || root.right.elem > root.elem){
-        tillNow = tillNow && true;
-    } else{
-        tillNow = tillNow && false;
-    }
-    return isBST(root.left, tillNow) && isBST(root.right, tillNow);
+private static boolean isBST(BSTNode root, Integer min, Integer max) {
+    if (root == null) return true;
+    if (min != null && root.elem <= min) return false;
+    if (max != null && root.elem >= max) return false;
+    return isBST(root.left, min, root.elem) && isBST(root.right, root.elem, max);
 }
-public static Boolean isBST( BSTNode root ){
-    if(root == null){
-        return false;
-    }
-    return isBST(root, true); 
+
+public static Boolean isBST(BSTNode root) {
+    return isBST(root, null, null);
 }
